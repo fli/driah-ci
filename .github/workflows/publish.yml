@@ -1,0 +1,51 @@
+name: publish
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set image meta
+        id: meta
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          IMAGE="ghcr.io/${OWNER}/driah-ci"
+          echo "IMAGE=${IMAGE}" >> "$GITHUB_OUTPUT"
+
+          # Set tags based on event type
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            # For version tags, use the tag and latest
+            VERSION="${GITHUB_REF#refs/tags/}"
+            echo "TAGS=${IMAGE}:${VERSION},${IMAGE}:latest" >> "$GITHUB_OUTPUT"
+          else
+            # For main branch, use latest
+            echo "TAGS=${IMAGE}:latest" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Login to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Build & push
+        run: |
+          docker buildx create --use
+          IFS=',' read -ra TAGS <<< "${{ steps.meta.outputs.TAGS }}"
+          TAG_ARGS=""
+          for tag in "${TAGS[@]}"; do
+            TAG_ARGS="$TAG_ARGS -t $tag"
+          done
+
+          docker buildx build \
+            --platform linux/amd64 \
+            $TAG_ARGS \
+            --push \
+            .
